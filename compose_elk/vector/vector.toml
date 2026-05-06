@@ -1,0 +1,45 @@
+[api]
+enabled = true
+address = "0.0.0.0:8686"
+
+[sources.docker]
+type = "docker_logs"
+
+[transforms.parse]
+type = "remap"
+inputs = ["docker"]
+source = '''
+.container = .container_name
+.message = string!(.message)
+'''
+
+[transforms.cleanup]
+type = "remap"
+inputs = ["parse"]
+source = '''
+del(.container_id)
+del(.container_name)
+del(.label)
+del(.labels)
+del(.stream)
+del(.source)
+del(.host)
+'''
+
+[sinks.es]
+type = "elasticsearch"
+inputs = ["cleanup"]
+
+endpoints = ["https://es01:9200"]
+mode = "bulk"
+
+auth.strategy = "basic"
+auth.user = "elastic"
+auth.password = "${ELASTIC_PASSWORD}"
+
+tls.ca_file = "/certs/ca/ca.crt"
+tls.verify_certificate = true
+
+data_stream.type = "logs"
+data_stream.dataset = "docker"
+data_stream.namespace = "default"

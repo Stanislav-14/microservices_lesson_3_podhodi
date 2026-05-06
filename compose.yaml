@@ -1,0 +1,94 @@
+include:
+  - ./compose_elk/elk.yml
+  - ./compose_monitor/prom.yml
+
+services:
+  storage:
+    image: minio/minio:latest
+    container_name: storage
+    command: server /data
+    restart: always
+    labels:
+      service: storage
+    expose: 
+      - 9000
+    environment:
+      MINIO_ROOT_USER: ${Storage_AccessKey:-STORAGE_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${Storage_Secret:-STORAGE_SECRET_KEY}
+      MINIO_PROMETHEUS_AUTH_TYPE: public
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  createbuckets:
+    image: minio/mc
+    container_name: createbuckets
+    depends_on:
+      storage:
+        condition: service_healthy
+    restart: on-failure
+    entrypoint: > 
+      /bin/sh -c "      
+      mc alias set storage http://storage:9000 ${Storage_AccessKey:-STORAGE_ACCESS_KEY} ${Storage_Secret:-STORAGE_SECRET_KEY} &&
+      mc mb --ignore-existing storage/${Storage_Bucket:-data} &&
+      mc anonymous set download storage/${Storage_Bucket:-data} &&
+      exit 0;
+      "
+
+  uploader:
+    build: ./uploader
+    container_name: uploader
+    labels:
+      service: uploader
+    depends_on:
+      - storage
+      - createbuckets
+    expose: 
+      - 3000
+    environment:
+      PORT: 3000
+      S3_HOST: storage
+      S3_PORT: 9000
+      S3_ACCESS_KEY: ${Storage_AccessKey:-STORAGE_ACCESS_KEY}
+      S3_ACCESS_SECRET: ${Storage_Secret:-STORAGE_SECRET_KEY}
+      S3_BUCKET: ${Storage_Bucket:-STORAGE_BUCKET}
+  
+  security:
+    build: ./security
+    container_name: security
+    labels:
+      service: security
+    expose: 
+      - 3000
+    environment:
+      PORT: 3000
+
+  gateway:
+    image: nginx:alpine
+    container_name: gateway
+    labels:
+      service: gateway
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8081:8081"
+      - "80:8080"
+    restart: always      
+    depends_on:
+      - storage
+      - uploader
+      - security
+
+
+volumes:
+  data:
+  prometheus-data:
+  grafana_data:
+
+networks:
+  default:
+    name: api_network
